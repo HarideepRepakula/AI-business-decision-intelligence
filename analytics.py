@@ -1,0 +1,197 @@
+import sqlite3
+import pandas as pd
+
+def get_intelligence_report():
+    conn = sqlite3.connect('business_intelligence.db')
+    
+    # 1. Query: Monthly Revenue Trend
+    # We join orders and order_items to calculate total sales per month
+    query_revenue = """
+    SELECT 
+        strftime('%Y-%m', o.order_purchase_timestamp) as month,
+        SUM(oi.price) as revenue
+    FROM orders o
+    JOIN order_items oi ON o.order_id = oi.order_id
+    WHERE o.order_status = 'delivered'
+    GROUP BY month
+    ORDER BY month DESC
+    LIMIT 3;
+    """
+    df_rev = pd.read_sql(query_revenue, conn)
+    
+    # 2. Logic: Calculate the drop
+    # We compare the latest month to the previous month
+    latest_rev = df_rev.iloc[0]['revenue']
+    prev_rev = df_rev.iloc[1]['revenue']
+    pct_change = ((latest_rev - prev_rev) / prev_rev) * 100
+    
+    # 3. Query: Why is it happening? (Category Analysis)
+    # Finds the 3 worst categories compared to the average
+    query_categories = """
+    SELECT 
+        COALESCE(t.product_category_name_english, p.product_category_name) as category,
+        SUM(oi.price) as cat_revenue
+    FROM order_items oi
+    JOIN products p ON oi.product_id = p.product_id
+    LEFT JOIN product_category_name_translation t ON p.product_category_name = t.product_category_name
+    GROUP BY category
+    ORDER BY cat_revenue ASC
+    LIMIT 3;
+    """
+    df_worst_cats = pd.read_sql(query_categories, conn)
+    worst_cats_list = df_worst_cats['category'].tolist()
+    
+    conn.close()
+    
+    # 4. Prepare the "Fact Sheet" for the AI
+    report = {
+        "latest_month": df_rev.iloc[0]['month'],
+        "revenue": round(latest_rev, 2),
+        "pct_change": round(pct_change, 2),
+        "trouble_categories": worst_cats_list
+    }
+    
+    return report
+
+def get_churn_risk_data():
+    conn = sqlite3.connect('business_intelligence.db')
+    
+    # We find the latest date in the database and look back 6 months
+    # This identifies customers who were active but haven't bought anything recently
+    query = """
+    WITH CustomerLastPurchase AS (
+        SELECT 
+            customer_unique_id, 
+            MAX(order_purchase_timestamp) as last_purchase
+        FROM orders o
+        JOIN customers c ON o.customer_id = c.customer_id
+        GROUP BY customer_unique_id
+    )
+    SELECT COUNT(*) as risk_count
+    FROM CustomerLastPurchase
+    WHERE last_purchase < (SELECT DATE(MAX(order_purchase_timestamp), '-6 months') FROM orders);
+    """
+    
+    df = pd.read_sql(query, conn)
+    risk_count = df.iloc[0]['risk_count']
+    conn.close()
+    return risk_count
+
+def get_geo_revenue():
+    conn = sqlite3.connect('business_intelligence.db')
+    
+    # Query: Revenue by City
+    query = """
+    SELECT 
+        c.customer_city as city,
+        SUM(oi.price) as revenue
+    FROM orders o
+    JOIN order_items oi ON o.order_id = oi.order_id
+    JOIN customers c ON o.customer_id = c.customer_id
+    GROUP BY city
+    ORDER BY revenue DESC
+    LIMIT 10;
+    """
+    
+    df = pd.read_sql(query, conn)
+    conn.close()
+    return df
+
+def get_comparative_growth():
+    conn = sqlite3.connect('business_intelligence.db')
+    query = """
+    SELECT 
+        strftime('%Y-%m', o.order_purchase_timestamp) as month,
+        SUM(oi.price) as revenue
+    FROM orders o
+    JOIN order_items oi ON o.order_id = oi.order_id
+    GROUP BY month ORDER BY month DESC LIMIT 12;
+    """
+    df = pd.read_sql(query, conn)
+    df['growth_rate'] = df['revenue'].pct_change(periods=-1) * 100
+    conn.close()
+    return df
+
+def get_financial_metrics(period='Month'):
+    conn = sqlite3.connect('business_intelligence.db')
+    
+    if period == 'Yearly':
+        date_fmt = '%Y'
+    else:
+        date_fmt = '%Y-%m'
+        
+    query = f"""
+    SELECT 
+        strftime('{date_fmt}', o.order_purchase_timestamp) as period,
+        SUM(oi.price) as revenue,
+        SUM(oi.price * 0.15 - oi.freight_value * 0.1) as profit
+    FROM orders o
+    JOIN order_items oi ON o.order_id = oi.order_id
+    GROUP BY period ORDER BY period ASC LIMIT 12;
+    """
+    df = pd.read_sql(query, conn)
+    df['net_worth'] = df['revenue'].cumsum()
+    conn.close()
+    return df
+
+def get_top_performing_products():
+    conn = sqlite3.connect('business_intelligence.db')
+    query = """
+    SELECT 
+        COALESCE(t.product_category_name_english, p.product_category_name) as category,
+        COUNT(oi.order_id) as total_sold,
+        SUM(oi.price) as revenue
+    FROM order_items oi
+    JOIN products p ON oi.product_id = p.product_id
+    LEFT JOIN product_category_name_translation t ON p.product_category_name = t.product_category_name
+    GROUP BY category
+    ORDER BY total_sold DESC
+    LIMIT 10;
+    """
+    df = pd.read_sql(query, conn)
+    conn.close()
+    return df
+
+def execute_custom_query(query):
+    """Executes a SQL query generated by the AI Chatbot"""
+    conn = sqlite3.connect('business_intelligence.db')
+    try:
+        # Check if the query is actually SQL and not an error message
+        if "SELECT" not in query.upper():
+            return "I couldn't generate a valid search. Please try rephrasing."
+        
+        # Add LIMIT only if not already present
+        if "LIMIT" not in query.upper():
+            query = query + " LIMIT 10"
+        
+        df = pd.read_sql(query, conn)
+        conn.close()
+        return df
+    except Exception as e:
+        conn.close()
+        return f"SQL Error: {str(e)}"
+
+def get_customer_reviews(category):
+    """Fetches real customer comments for a specific category"""
+    conn = sqlite3.connect('business_intelligence.db')
+    query = f"""
+    SELECT review_comment_message 
+    FROM order_reviews r
+    JOIN order_items oi ON r.order_id = oi.order_id
+    JOIN products p ON oi.product_id = p.product_id
+    LEFT JOIN product_category_name_translation t ON p.product_category_name = t.product_category_name
+    WHERE (t.product_category_name_english = '{category}' OR p.product_category_name = '{category}')
+    AND review_comment_message IS NOT NULL
+    LIMIT 10;
+    """
+    df = pd.read_sql(query, conn)
+    conn.close()
+    return df['review_comment_message'].tolist()
+
+if __name__ == "__main__":
+    # Test the intelligence engine
+    data = get_intelligence_report()
+    print("--- Intelligence Report Generated ---")
+    print(f"Month: {data['latest_month']}")
+    print(f"Revenue Change: {data['pct_change']}%")
+    print(f"Lowest Performing Categories: {data['trouble_categories']}")

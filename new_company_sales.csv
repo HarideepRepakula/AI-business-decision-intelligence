@@ -1,0 +1,4 @@
+order_id,customer_id,order_status,order_purchase_timestamp,order_approved_at,order_delivered_carrier_date,order_delivered_customer_date,order_estimated_delivery_date
+company_order_001,customer_999,delivered,2024-02-01 10:00:00,2024-02-01 10:15:00,2024-02-02 14:00:00,2024-02-05 18:00:00,2024-02-10 00:00:00
+company_order_002,customer_888,delivered,2024-02-05 12:00:00,2024-02-05 12:30:00,2024-02-06 09:00:00,2024-02-08 17:00:00,2024-02-15 00:00:00
+company_order_003,customer_777,delivered,2024-02-10 15:00:00,2024-02-10 15:45:00,2024-02-11 11:00:00,2024-02-14 12:00:00,2024-02-20 00:00:00
